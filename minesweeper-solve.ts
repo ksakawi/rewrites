@@ -79,6 +79,7 @@ function scanCell(data: ImageData, r: number, c: number): Cell {
     const p_4 = measure(data, r, c, 123, 31, 162)
     const p_5 = measure(data, r, c, 255, 143, 0)
     const p_6 = measure(data, r, c, 0, 151, 167)
+    const p_7 = measure(data, r, c, 66, 66, 66)
 
     return (
         p_green1 >= 0.99 || p_green2 >= 0.99 ? Cell.Unknown
@@ -89,6 +90,7 @@ function scanCell(data: ImageData, r: number, c: number): Cell {
         : p_4 ? Cell.Four
         : p_5 ? Cell.Five
         : p_6 ? Cell.Six
+        : p_7 ? Cell.Seven
         : p_brown1 >= 0.99 || p_brown2 >= 0.99 ? Cell.Zero
         : Cell.Unreadable
     )
@@ -156,7 +158,7 @@ const OFFSET: [number, number][] = [
 ]
 
 /** Returns `true` when a move was made. */
-function move(): boolean {
+function move(): void {
     const grid = scan()
     const actions = grid.propogate(1)
 
@@ -167,8 +169,6 @@ function move(): boolean {
             click(r, c, action)
         }
     }
-
-    return actions.length > 0
 }
 
 function frame(): Promise<void> {
@@ -286,18 +286,16 @@ class Board {
                 for (let c = 0; c < width; c++) {
                     if (
                         this.get(r, c) === Cell.Unknown
-                        && this.getNeighbors(r, c).some(
-                            (x) => x !== Cell.Unknown && x !== Cell.Unreadable,
-                        )
+                        && this.getNeighbors(r, c).some((x) => x <= Cell.Eight)
                     ) {
-                        const trySafe = this.clone()
-                        trySafe.set(r, c, Cell.Safe)
-                        trySafe.propogate(depth - 1)
-                        if (trySafe.invalid()) {
-                            actions[r * width + c] = Action.Flag
-                            this.set(r, c, Cell.Flag)
-                            moved = true
-                        }
+                        // const trySafe = this.clone()
+                        // trySafe.set(r, c, Cell.Safe)
+                        // trySafe.propogate(depth - 1)
+                        // if (trySafe.invalid()) {
+                        //     actions[r * width + c] = Action.Flag
+                        //     this.set(r, c, Cell.Flag)
+                        //     moved = true
+                        // }
 
                         const tryFlag = this.clone()
                         tryFlag.set(r, c, Cell.Flag)
@@ -307,6 +305,19 @@ class Board {
                             this.set(r, c, Cell.Safe)
                             moved = true
                         }
+                    }
+                }
+            }
+        }
+
+        const totalFlagged = this.data.filter((x) => x === Cell.Flag).length
+        if (totalFlagged === mines && this.data.some((x) => x === Cell.Unknown)) {
+            for (let r = 0; r < height; r++) {
+                for (let c = 0; c < width; c++) {
+                    if (this.get(r, c) === Cell.Unknown) {
+                        actions[r * width + c] = Action.Reveal
+                        this.set(r, c, Cell.Safe)
+                        moved = true
                     }
                 }
             }
