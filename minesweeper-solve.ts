@@ -1,3 +1,7 @@
+function wait(n: number) {
+    return new Promise((r) => setTimeout(r, n))
+}
+
 enum Cell {
     Zero,
     One,
@@ -9,9 +13,10 @@ enum Cell {
     Seven,
     Eight,
 
+    Safe, // unknown number, but safe
     Flag,
     Unknown,
-    Unreadable,
+    Unreadable, // google particles are blocking our vision
 }
 
 const difficultyRaw = document.querySelector("g-dropdown-menu span")!.textContent
@@ -33,6 +38,7 @@ const COLOR_MAP: Record<Cell, string> = {
     [Cell.Three]: "#d32f2f",
     [Cell.Four]: "#7b1fa2",
     [Cell.Five]: "#ff8f00",
+    [Cell.Six]: "#0097a7",
 }
 
 function measure(data: ImageData, r: number, c: number, R: number, G: number, B: number): number {
@@ -72,6 +78,7 @@ function scanCell(data: ImageData, r: number, c: number): Cell {
     const p_3 = measure(data, r, c, 211, 47, 47)
     const p_4 = measure(data, r, c, 123, 31, 162)
     const p_5 = measure(data, r, c, 255, 143, 0)
+    const p_6 = measure(data, r, c, 0, 151, 167)
 
     return (
         p_green1 >= 0.99 || p_green2 >= 0.99 ? Cell.Unknown
@@ -81,6 +88,7 @@ function scanCell(data: ImageData, r: number, c: number): Cell {
         : p_3 ? Cell.Three
         : p_4 ? Cell.Four
         : p_5 ? Cell.Five
+        : p_6 ? Cell.Six
         : p_brown1 >= 0.99 || p_brown2 >= 0.99 ? Cell.Zero
         : Cell.Unreadable
     )
@@ -110,17 +118,17 @@ function show(): void {
     document.body.appendChild(cv2)
 }
 
-function click(r: number, c: number, kind: "reveal" | "flag"): void {
+function click(r: number, c: number, kind: Exclude<Action, Action.None>): void {
     const rect = canvas.getBoundingClientRect()
     const clientX = rect.left + (c + 0.5) * pw * (rect.width / canvas.width)
     const clientY = rect.top + (r + 0.5) * ph * (rect.height / canvas.height)
-    const button = kind === "flag" ? 2 : 0
+    const button = kind === Action.Flag ? 2 : 0
 
     canvas.dispatchEvent(new PointerEvent("mousedown", { button, clientX, clientY }))
     canvas.dispatchEvent(new PointerEvent("mouseup", { button }))
 }
 
-function scan(): Cell[] {
+function scan(): Board {
     const data = ctx.getImageData(0, 0, canvas.width, canvas.height, {
         pixelFormat: "rgba-unorm8",
         colorSpace: "srgb",
@@ -133,16 +141,7 @@ function scan(): Cell[] {
         }
     }
 
-    return cells
-}
-
-// out-of-bounds becomes Cell.Zero
-function get(grid: Cell[], r: number, c: number): Cell {
-    if (r < 0 || c < 0 || r >= height || c >= width) {
-        return Cell.Zero
-    }
-
-    return grid[r * width + c]!
+    return new Board(cells)
 }
 
 const OFFSET: [number, number][] = [
@@ -159,65 +158,178 @@ const OFFSET: [number, number][] = [
 /** Returns `true` when a move was made. */
 function move(): boolean {
     const grid = scan()
-    let moved = false
-
-    const queue = Array.from({ length: width * height }, (): "reveal" | "flag" | 0 => 0)
+    const actions = grid.propogate(1)
 
     for (let r = 0; r < height; r++) {
         for (let c = 0; c < width; c++) {
-            const self = get(grid, r, c)
-            if (!(Cell.One <= self && self <= Cell.Eight)) continue
-
-            const adj = OFFSET.map(([x, y]) => get(grid, r + x, c + y))
-            if (!adj.includes(Cell.Unknown)) continue
-
-            const adjacentFlags = adj.filter((x) => x === Cell.Flag).length
-            const adjacentUnknown = adj.filter((x) => x === Cell.Unknown).length
-            const adjacentUnreadable = adj.filter((x) => x === Cell.Unreadable).length
-
-            if (adjacentFlags === self) {
-                for (const [x, y] of OFFSET) {
-                    if (get(grid, r + x, c + y) === Cell.Unknown) {
-                        queue[(r + x) * width + (c + y)] = "reveal"
-                        moved = true
-                    }
-                }
-            }
-
-            if (adjacentFlags + adjacentUnknown === self && adjacentUnreadable === 0) {
-                for (const [x, y] of OFFSET) {
-                    if (get(grid, r + x, c + y) === Cell.Unknown) {
-                        queue[(r + x) * width + (c + y)] = "flag"
-                        moved = true
-                    }
-                }
-            }
+            const action = actions[r * width + c]!
+            if (action === Action.None) continue
+            click(r, c, action)
         }
     }
 
-    for (let r = 0; r < height; r++) {
-        for (let c = 0; c < width; c++) {
-            const el = queue[r * width + c]!
-            if (el === 0) continue
-
-            click(r, c, el)
-        }
-    }
-
-    return moved
+    return actions.length > 0
 }
 
 function frame(): Promise<void> {
     return new Promise((resolve) => requestAnimationFrame(() => resolve()))
 }
 
-// const DateNow = Date.now
-// const now = Date.now()
-// Date.now = () => (DateNow() - now) * 1e4 + now
+const enum Action {
+    None,
+    Reveal,
+    Flag,
+}
+
+class Board {
+    constructor(readonly data: Cell[]) {}
+
+    clone(): Board {
+        return new Board(this.data.slice())
+    }
+
+    get(r: number, c: number): Cell {
+        if (r < 0 || c < 0 || r >= height || c >= width) {
+            return Cell.Zero
+        }
+
+        return this.data[r * width + c]!
+    }
+
+    getNeighbors(r: number, c: number): Cell[] {
+        const neighbors: Cell[] = []
+
+        for (const [x, y] of OFFSET) {
+            if (0 <= r + y && r + y < height && 0 <= c + x && c + x < width) {
+                neighbors.push(this.get(r + y, c + x))
+            }
+        }
+
+        return neighbors
+    }
+
+    set(r: number, c: number, value: Cell): void {
+        // if a cell has a known number, marking it safe would remove information,
+        // so discard that call
+        if (value === Cell.Safe) {
+            const current = this.get(r, c)
+            if (current <= Cell.Eight) return
+        }
+
+        this.data[r * width + c] = value
+    }
+
+    invalid(): boolean {
+        for (let r = 0; r < height; r++) {
+            for (let c = 0; c < width; c++) {
+                const self = this.get(r, c)
+                if (!(Cell.Zero <= self && self <= Cell.Eight)) continue
+
+                const neighbors = this.getNeighbors(r, c)
+                const adjFlag = neighbors.filter((x) => x === Cell.Flag).length
+                const adjFlaggable = neighbors.filter((x) => x >= Cell.Flag).length
+
+                // too many flags
+                if (adjFlag > self) {
+                    return true
+                }
+
+                // not enough room for flags
+                if (adjFlaggable < self) {
+                    return true
+                }
+            }
+        }
+
+        return false
+    }
+
+    propogateOnce(actions: Action[], depth: number): boolean {
+        let moved = false
+
+        for (let r = 0; r < height; r++) {
+            for (let c = 0; c < width; c++) {
+                const self = this.get(r, c)
+                if (!(Cell.One <= self && self <= Cell.Eight)) continue
+
+                const adj = this.getNeighbors(r, c)
+                if (!adj.includes(Cell.Unknown)) continue
+
+                const adjacentFlags = adj.filter((x) => x === Cell.Flag).length
+                const adjacentUnknown = adj.filter((x) => x === Cell.Unknown).length
+                const adjacentUnreadable = adj.filter((x) => x === Cell.Unreadable).length
+
+                if (adjacentFlags === self) {
+                    for (const [x, y] of OFFSET) {
+                        if (this.get(r + x, c + y) === Cell.Unknown) {
+                            actions[(r + x) * width + (c + y)] = Action.Reveal
+                            this.set(r + x, c + y, Cell.Safe)
+                            moved = true
+                        }
+                    }
+                }
+
+                if (adjacentFlags + adjacentUnknown === self && adjacentUnreadable === 0) {
+                    for (const [x, y] of OFFSET) {
+                        if (this.get(r + x, c + y) === Cell.Unknown) {
+                            actions[(r + x) * width + (c + y)] = Action.Flag
+                            this.set(r + x, c + y, Cell.Flag)
+                            moved = true
+                        }
+                    }
+                }
+            }
+        }
+
+        if (depth > 0) {
+            for (let r = 0; r < height; r++) {
+                for (let c = 0; c < width; c++) {
+                    if (
+                        this.get(r, c) === Cell.Unknown
+                        && this.getNeighbors(r, c).some(
+                            (x) => x !== Cell.Unknown && x !== Cell.Unreadable,
+                        )
+                    ) {
+                        const trySafe = this.clone()
+                        trySafe.set(r, c, Cell.Safe)
+                        trySafe.propogate(depth - 1)
+                        if (trySafe.invalid()) {
+                            actions[r * width + c] = Action.Flag
+                            this.set(r, c, Cell.Flag)
+                            moved = true
+                        }
+
+                        const tryFlag = this.clone()
+                        tryFlag.set(r, c, Cell.Flag)
+                        tryFlag.propogate(depth - 1)
+                        if (tryFlag.invalid()) {
+                            actions[r * width + c] = Action.Reveal
+                            this.set(r, c, Cell.Safe)
+                            moved = true
+                        }
+                    }
+                }
+            }
+        }
+
+        return moved
+    }
+
+    propogate(depth: number): Action[] {
+        const actions = createActionList()
+        while (this.propogateOnce(actions, depth));
+        return actions
+    }
+}
+
+function createActionList(): Action[] {
+    return Array.from({ length: width * height }, () => Action.None)
+}
 
 Object.assign(globalThis, {
     show,
     move,
+    Board,
 })
 
 while (true) {
