@@ -288,15 +288,6 @@ class Board {
                         this.get(r, c) === Cell.Unknown
                         && this.getNeighbors(r, c).some((x) => x <= Cell.Eight)
                     ) {
-                        // const trySafe = this.clone()
-                        // trySafe.set(r, c, Cell.Safe)
-                        // trySafe.propogate(depth - 1)
-                        // if (trySafe.invalid()) {
-                        //     actions[r * width + c] = Action.Flag
-                        //     this.set(r, c, Cell.Flag)
-                        //     moved = true
-                        // }
-
                         const tryFlag = this.clone()
                         tryFlag.set(r, c, Cell.Flag)
                         tryFlag.propogate(depth - 1)
