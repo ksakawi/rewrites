@@ -15,6 +15,7 @@
         "strict": true,
         "strictFunctionTypes": true,
         "target": "ES2022",
+        "types": ["@types/webxr"],
         "verbatimModuleSyntax": true,
         "moduleDetection": "force",
     },
